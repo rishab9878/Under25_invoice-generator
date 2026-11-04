@@ -355,10 +355,15 @@ form.addEventListener("submit", e => {
 // true, fixed 794px-wide layout, giving an identical PDF on
 // phones, tablets and laptops alike.
 // ---------------------------------------------------------
+
+// ---------------------------------------------------------
+// PDF download with selectable and searchable text
+// ---------------------------------------------------------
 document.getElementById("downloadBtn").addEventListener("click", async () => {
     const btn = document.getElementById("downloadBtn");
     const label = document.getElementById("downloadBtnLabel");
     const originalLabel = label.textContent;
+
     btn.disabled = true;
     label.textContent = "Preparing PDF…";
 
@@ -367,6 +372,7 @@ document.getElementById("downloadBtn").addEventListener("click", async () => {
 
     try {
         const { jsPDF } = window.jspdf;
+
         const canvas = await html2canvas(invoiceEl, {
             scale: 2,
             useCORS: true,
@@ -375,18 +381,89 @@ document.getElementById("downloadBtn").addEventListener("click", async () => {
 
         const img = canvas.toDataURL("image/png");
         const pdf = new jsPDF("p", "mm", "a4");
+
         const pageWidth = 210;
         const w = pageWidth;
-        const h = canvas.height * w / canvas.width;  
+        const h = canvas.height * w / canvas.width;
+        const pxToMm = pageWidth / invoiceEl.offsetWidth;
+
+        // Add invoice image to preserve original design.
         pdf.addImage(img, "PNG", 0, 0, w, h);
-        pdf.save((document.getElementById("invoiceNumber").textContent || "Invoice") + ".pdf");
-    } finally {     
+
+        // Add invisible text layer for copy/paste and search.
+        const invoiceRect = invoiceEl.getBoundingClientRect();
+
+        const walker = document.createTreeWalker(
+            invoiceEl,
+            NodeFilter.SHOW_TEXT
+        );
+
+        let textNode;
+
+        while ((textNode = walker.nextNode())) {
+            const content = textNode.nodeValue;
+
+            if (!content || !content.trim()) continue;
+
+            const wordPattern = /\S+/g;
+            let match;
+
+            while ((match = wordPattern.exec(content)) !== null) {
+                const range = document.createRange();
+
+                range.setStart(textNode, match.index);
+                range.setEnd(
+                    textNode,
+                    match.index + match[0].length
+                );
+
+                const rect = range.getBoundingClientRect();
+
+                if (!rect.width || !rect.height) continue;
+
+                const parent = textNode.parentElement;
+                const computed = window.getComputedStyle(parent);
+
+                const fontSizePx = parseFloat(computed.fontSize) || 14;
+                const fontSizePt = fontSizePx * 0.75;
+
+                const x = (rect.left - invoiceRect.left) * pxToMm;
+                const y = (rect.bottom - invoiceRect.top) * pxToMm;
+
+                pdf.setFont(
+                    "helvetica",
+                    computed.fontWeight >= 600 ||
+                    computed.fontWeight === "bold"
+                        ? "bold"
+                        : "normal"
+                );
+
+                pdf.setFontSize(fontSizePt);
+
+                pdf.text(match[0], x, y, {
+                    renderingMode: "invisible",
+                    baseline: "alphabetic"
+                });
+
+                range.detach?.();
+            }
+        }
+
+        // Save the PDF.
+        pdf.save(
+            (document.getElementById("invoiceNumber").textContent || "Invoice")
+            + ".pdf"
+        );
+
+    } finally {
         invoiceEl.style.transform = previousTransform;
         fitInvoiceToViewport();
+
         btn.disabled = false;
         label.textContent = originalLabel;
     }
 });
+
 
 document.getElementById("closeBtn").addEventListener("click", () => {
     document.getElementById("invoiceModal").style.display = "none";
